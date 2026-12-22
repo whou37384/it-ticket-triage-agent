@@ -12,3 +12,4 @@ infra
 scripts
 data/*.db
 *.md
+!README.md
