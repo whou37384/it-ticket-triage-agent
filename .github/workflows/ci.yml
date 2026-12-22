@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test-eval:
+    name: Lint, Test, and Offline Eval
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.12.13"
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync dependencies (frozen)
+        run: uv sync --frozen --extra dev
+
+      - name: Lint with ruff
+        run: uv run ruff check .
+
+      - name: Check formatting with ruff
+        run: uv run ruff format --check .
+
+      - name: Run unit tests with coverage
+        run: uv run pytest --cov=app --cov-report=term-missing
+
+      - name: Run offline deterministic evaluation
+        run: uv run python eval/run_eval.py
+
+      - name: Check for accidental committed secrets
+        run: |
+          if git ls-files | grep -E '(^\.env$|service-account.*\.json|credentials.*\.json|\.pem$|\.key$)'; then
+            echo "ERROR: Sensitive file tracked by git!"
+            exit 1
+          fi
+          if git grep -nE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' -- ':!.github/workflows/ci.yml'; then
+            echo "ERROR: Private key material detected!"
+            exit 1
+          fi
+          if grep -E 'registry =' uv.lock | grep -qv 'https://pypi.org/simple'; then
+            echo "ERROR: uv.lock must use the public PyPI registry!"
+            exit 1
+          fi
+
+  docker-build:
+    name: Docker Build Verification
+    runs-on: ubuntu-latest
+    needs: lint-test-eval
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Build container image
+        run: docker build --tag it-ticket-triage-agent:ci .

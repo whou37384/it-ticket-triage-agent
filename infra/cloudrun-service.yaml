@@ -1,0 +1,38 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: it-ticket-triage-agent
+  labels:
+    app: it-ticket-triage-agent
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "5"
+    spec:
+      serviceAccountName: it-ticket-agent-sa@YOUR_PROJECT_ID.iam.gserviceaccount.com
+      containerConcurrency: 20
+      timeoutSeconds: 120
+      containers:
+        - image: REGION-docker.pkg.dev/YOUR_PROJECT_ID/it-ticket-agents/it-ticket-triage-agent:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: GOOGLE_GENAI_USE_VERTEXAI
+              value: "TRUE"
+            - name: GOOGLE_CLOUD_PROJECT
+              value: "YOUR_PROJECT_ID"
+            - name: GOOGLE_CLOUD_LOCATION
+              value: "us-central1"
+            - name: APP_ENV
+              value: "production"
+            - name: LOG_FORMAT
+              value: "json"
+          resources:
+            limits:
+              cpu: "1000m"
+              memory: 1Gi
+          livenessProbe:
+            httpGet:
+              path: /health

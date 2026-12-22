@@ -1,0 +1,37 @@
+# Environments & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*service-account*.json
+*credentials*.json
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Testing & linting
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local runtime artifacts
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+*.log
+.adk/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
