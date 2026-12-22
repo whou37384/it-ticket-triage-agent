@@ -24,6 +24,7 @@ from app.callbacks import after_tool_audit, before_model_guardrail, before_tool_
 from app.config import Settings, get_settings
 from app.memory import persist_session_to_memory
 from app.models import TriageClassification
+from app.routing import ModelRouter
 from app.tools import (
     create_or_update_ticket,
     get_employee_profile,
@@ -35,13 +36,13 @@ from app.tools import (
 
 
 def build_root_agent(settings: Settings | None = None) -> LlmAgent:
-    """Construct the multi-agent hierarchy using the supplied settings."""
+    """Construct the multi-agent hierarchy using strategic tiered model routing."""
     cfg = settings or get_settings()
-    model = cfg.gemini_model
+    router = ModelRouter(cfg)
 
     employee_context_agent = LlmAgent(
         name="employee_context_agent",
-        model=model,
+        model=router.model_for_agent("employee_context_agent"),
         description="Retrieves requester profile, SLA tier, and cross-session memory.",
         instruction=(
             "You gather requester context for an IT support ticket at Northstar Gadgets.\n"
@@ -53,13 +54,14 @@ def build_root_agent(settings: Settings | None = None) -> LlmAgent:
         ),
         tools=[get_employee_profile, load_memory],
         output_key="employee_context",
+        before_model_callback=before_model_guardrail,
         before_tool_callback=before_tool_guardrail,
         after_tool_callback=after_tool_audit,
     )
 
     kb_research_agent = LlmAgent(
         name="kb_research_agent",
-        model=model,
+        model=router.model_for_agent("kb_research_agent"),
         description="Searches synthetic IT runbooks and knowledge base articles.",
         instruction=(
             "You search the Northstar Gadgets IT knowledge base for troubleshooting steps "
@@ -70,6 +72,7 @@ def build_root_agent(settings: Settings | None = None) -> LlmAgent:
         ),
         tools=[search_knowledge_base],
         output_key="kb_findings",
+        before_model_callback=before_model_guardrail,
         before_tool_callback=before_tool_guardrail,
         after_tool_callback=after_tool_audit,
     )
@@ -82,7 +85,7 @@ def build_root_agent(settings: Settings | None = None) -> LlmAgent:
 
     triage_classifier_agent = LlmAgent(
         name="triage_classifier_agent",
-        model=model,
+        model=router.model_for_agent("triage_classifier_agent"),
         description="Classifies severity, category, SLA, queue, and HITL approval need.",
         instruction=(
             "Classify the IT ticket using the requester context and KB findings below.\n\n"
@@ -105,7 +108,7 @@ def build_root_agent(settings: Settings | None = None) -> LlmAgent:
 
     draft_writer_agent = LlmAgent(
         name="draft_writer_agent",
-        model=model,
+        model=router.model_for_agent("draft_writer_agent"),
         description="Persists the ticket, queues HITL approvals, and drafts the response.",
         instruction=(
             "You are the Northstar Gadgets IT Support Engineer drafting the final reply.\n\n"
@@ -136,7 +139,7 @@ def build_root_agent(settings: Settings | None = None) -> LlmAgent:
 
     quality_reviewer_agent = LlmAgent(
         name="quality_reviewer_agent",
-        model=model,
+        model=router.model_for_agent("quality_reviewer_agent"),
         description="Audits the draft response for accuracy, safety, and policy compliance.",
         instruction=(
             "Review the draft IT support response against the triage classification.\n\n"
@@ -154,6 +157,7 @@ def build_root_agent(settings: Settings | None = None) -> LlmAgent:
         ),
         tools=[exit_loop],
         output_key="review_feedback",
+        before_model_callback=before_model_guardrail,
         before_tool_callback=before_tool_guardrail,
     )
 
@@ -176,7 +180,7 @@ def build_root_agent(settings: Settings | None = None) -> LlmAgent:
 
     status_lookup_agent = LlmAgent(
         name="status_lookup_agent",
-        model=model,
+        model=router.model_for_agent("status_lookup_agent"),
         description="Handles status lookups for existing tickets and past session memory.",
         instruction=(
             "Help the user inspect existing IT tickets at Northstar Gadgets.\n"
@@ -193,7 +197,7 @@ def build_root_agent(settings: Settings | None = None) -> LlmAgent:
 
     return LlmAgent(
         name="intake_coordinator",
-        model=model,
+        model=router.model_for_agent("intake_coordinator"),
         description="Front-door coordinator for the Northstar Gadgets IT Support Assistant.",
         instruction=(
             "You are the front-door coordinator for Northstar Gadgets IT Support.\n"

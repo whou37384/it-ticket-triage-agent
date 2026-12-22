@@ -12,6 +12,7 @@ gcloud services enable \
   aiplatform.googleapis.com \
   cloudbuild.googleapis.com \
   cloudtrace.googleapis.com \
+  dlp.googleapis.com \
   logging.googleapis.com \
   run.googleapis.com \
   --project="${GOOGLE_CLOUD_PROJECT}"
@@ -23,7 +24,7 @@ if ! gcloud iam service-accounts describe "${SA_EMAIL}" --project="${GOOGLE_CLOU
     --project="${GOOGLE_CLOUD_PROJECT}"
 fi
 
-for role in roles/aiplatform.user roles/cloudtrace.agent roles/logging.logWriter; do
+for role in roles/aiplatform.user roles/cloudtrace.agent roles/dlp.user roles/logging.logWriter; do
   gcloud projects add-iam-policy-binding "${GOOGLE_CLOUD_PROJECT}" \
     --member="serviceAccount:${SA_EMAIL}" \
     --role="${role}" \
@@ -36,5 +37,5 @@ gcloud run deploy "${SERVICE_NAME}" \
   --project="${GOOGLE_CLOUD_PROJECT}" \
   --region="${REGION}" \
   --service-account="${SA_EMAIL}" \
-  --set-env-vars="GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT},GOOGLE_CLOUD_LOCATION=${REGION},APP_ENV=production,LOG_FORMAT=json" \
+  --set-env-vars="GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT},GOOGLE_CLOUD_LOCATION=${REGION},APP_ENV=production,LOG_FORMAT=json,ENABLE_CLOUD_DLP=TRUE" \
   --no-allow-unauthenticated

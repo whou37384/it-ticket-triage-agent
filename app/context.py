@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.observability import redact_secrets
+from app.dlp import get_dlp_redactor
 
 
 def truncate_text(text: str, max_chars: int) -> str:
@@ -15,5 +15,5 @@ def truncate_text(text: str, max_chars: int) -> str:
 
 
 def sanitize_and_bound(text: str, max_chars: int) -> str:
-    """Redact potential credentials and bound length before inserting into context."""
-    return truncate_text(redact_secrets(text), max_chars)
+    """De-identify PII/credentials (Cloud DLP + regex) and bound context length."""
+    return truncate_text(get_dlp_redactor().redact(text), max_chars)

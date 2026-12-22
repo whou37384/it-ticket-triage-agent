@@ -35,6 +35,7 @@ locals {
     "artifactregistry.googleapis.com",
     "cloudbuild.googleapis.com",
     "cloudtrace.googleapis.com",
+    "dlp.googleapis.com",
     "logging.googleapis.com",
     "run.googleapis.com",
   ]
@@ -62,6 +63,7 @@ resource "google_project_iam_member" "least_privilege" {
   for_each = toset([
     "roles/aiplatform.user",
     "roles/cloudtrace.agent",
+    "roles/dlp.user",
     "roles/logging.logWriter",
   ])
   project = var.project_id
@@ -104,6 +106,10 @@ resource "google_cloud_run_v2_service" "ticket_agent" {
       env {
         name  = "LOG_FORMAT"
         value = "json"
+      }
+      env {
+        name  = "ENABLE_CLOUD_DLP"
+        value = "TRUE"
       }
       resources {
         limits = {

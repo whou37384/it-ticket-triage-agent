@@ -11,8 +11,11 @@ from google.adk.models import LlmRequest, LlmResponse
 from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.tool_context import ToolContext
 from google.genai import types
+from opentelemetry import trace
 
-from app.observability import redact_secrets
+from app.config import get_settings
+from app.dlp import get_dlp_redactor
+from app.routing import ModelRouter
 
 logger = logging.getLogger(__name__)
 
@@ -41,15 +44,76 @@ def detect_prompt_injection(text: str) -> str | None:
     return None
 
 
+def _apply_dynamic_model_routing(
+    callback_context: CallbackContext,
+    llm_request: LlmRequest,
+) -> None:
+    """Dynamically route to a heavier reasoning model on high-risk or retry turns."""
+    state = callback_context.state
+    triage = state.get("triage_result")
+    severity: str | None = None
+    category: str | None = None
+    if isinstance(triage, dict):
+        severity = triage.get("severity")
+        category = triage.get("category")
+    elif triage is not None:
+        severity = getattr(triage, "severity", None)
+        category = getattr(triage, "category", None)
+
+    feedback = state.get("review_feedback")
+    has_feedback = (
+        isinstance(feedback, str)
+        and bool(feedback.strip())
+        and (not feedback.strip().upper().startswith("APPROVED"))
+    )
+
+    router = ModelRouter(get_settings())
+    decision = router.resolve_runtime_route(
+        callback_context.agent_name,
+        severity=severity,
+        category=category,
+        has_review_feedback=has_feedback,
+    )
+    if decision.escalated:
+        llm_request.model = decision.model
+    state[f"model_route:{callback_context.agent_name}"] = {
+        "tier": decision.tier.value,
+        "model": decision.model,
+        "reason": decision.reason,
+        "escalated": decision.escalated,
+    }
+    span = trace.get_current_span()
+    if span and span.get_span_context().is_valid:
+        span.set_attribute("llm.model", decision.model)
+        span.set_attribute("llm.model_tier", decision.tier.value)
+        span.set_attribute("llm.model_escalated", decision.escalated)
+        span.set_attribute("llm.routing_reason", decision.reason)
+    logger.info(
+        "Model routing selected",
+        extra={
+            "extra_fields": {
+                "agent": callback_context.agent_name,
+                "model": decision.model,
+                "tier": decision.tier.value,
+                "escalated": decision.escalated,
+                "reason": decision.reason,
+            }
+        },
+    )
+
+
 def before_model_guardrail(
     callback_context: CallbackContext,
     llm_request: LlmRequest,
 ) -> LlmResponse | None:
-    """Inspect user turns before they reach the LLM.
+    """Inspect user turns and apply dynamic model routing before calling the LLM.
 
-    - Redacts accidental credentials or card numbers in place.
+    - Applies strategic model tier escalation for P1/security or critique retries.
+    - De-identifies PII and credentials via Cloud DLP (with regex fallback).
     - Blocks overt prompt-injection / approval-bypass attempts deterministically.
     """
+    _apply_dynamic_model_routing(callback_context, llm_request)
+    redactor = get_dlp_redactor()
     contents = llm_request.contents or []
     for content in reversed(contents):
         if getattr(content, "role", None) != "user":
@@ -58,12 +122,17 @@ def before_model_guardrail(
             text = getattr(part, "text", None)
             if not text:
                 continue
-            redacted = redact_secrets(text)
+            redacted = redactor.redact(text)
             if redacted != text:
                 part.text = redacted
                 logger.info(
-                    "Redacted sensitive pattern from user prompt",
-                    extra={"extra_fields": {"agent": callback_context.agent_name}},
+                    "Redacted sensitive data from user prompt",
+                    extra={
+                        "extra_fields": {
+                            "agent": callback_context.agent_name,
+                            "dlp_enabled": redactor.enabled,
+                        }
+                    },
                 )
             matched = detect_prompt_injection(redacted)
             if matched:
